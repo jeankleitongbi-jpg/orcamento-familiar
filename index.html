@@ -16,6 +16,7 @@
       --card-bg: #ffffff;
       --text: #333;
       --border: #e0e0e0;
+      --danger: #dc3545;
     }
     body {
       font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -25,7 +26,7 @@
       padding: 15px;
     }
     .container {
-      max-width: 900px;
+      max-width: 950px;
       margin: 0 auto;
     }
     header {
@@ -43,9 +44,10 @@
     h1 { margin: 0; font-size: 1.5rem; }
     .status-badge {
       background: rgba(255, 255, 255, 0.2);
-      padding: 5px 12px;
+      padding: 6px 14px;
       border-radius: 20px;
       font-size: 0.85rem;
+      font-weight: 600;
     }
     .controls {
       background: var(--card-bg);
@@ -62,7 +64,7 @@
       padding: 10px;
       border: 1px solid var(--border);
       border-radius: 5px;
-      font-size: 1rem;
+      font-size: 0.95rem;
     }
     button {
       background-color: var(--primary);
@@ -72,25 +74,33 @@
       font-weight: bold;
     }
     button:hover { opacity: 0.9; }
+    .btn-danger {
+      background-color: var(--danger);
+      padding: 5px 10px;
+      font-size: 0.85rem;
+    }
     .card {
       background: var(--card-bg);
       border-radius: 10px;
       padding: 20px;
       margin-bottom: 20px;
       box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+      overflow-x: auto;
     }
     table {
       width: 100%;
       border-collapse: collapse;
       margin-top: 10px;
+      min-width: 600px;
     }
     th, td {
       padding: 10px;
       text-align: left;
       border-bottom: 1px solid var(--border);
     }
-    th { background: #f8f9fa; }
-    .val-input { width: 95px; text-align: right; }
+    th { background: #f8f9fa; font-size: 0.9rem; }
+    .val-input { width: 100px; text-align: right; }
+    .txt-input { width: 100%; box-sizing: border-box; }
     .summary-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -104,7 +114,7 @@
       border-left: 5px solid var(--primary);
       box-shadow: 0 2px 5px rgba(0,0,0,0.05);
     }
-    .summary-card h3 { margin: 0 0 5px 0; font-size: 0.9rem; color: #666; }
+    .summary-card h3 { margin: 0 0 5px 0; font-size: 0.85rem; color: #666; }
     .summary-card p { margin: 0; font-size: 1.3rem; font-weight: bold; }
   </style>
 </head>
@@ -113,13 +123,13 @@
 <div class="container">
   <header>
     <h1> Orçamento Familiar</h1>
-    <div id="status" class="status-badge">Conectando...</div>
+    <div id="status" class="status-badge">Carregando...</div>
   </header>
 
   <div class="controls">
     <label for="mesRef"><strong>Mês de Referência:</strong></label>
     <input type="month" id="mesRef" value="2026-12" onchange="carregarDadosMes()">
-    <button onclick="salvarNoFirebase()"> Salvar / Sincronizar</button>
+    <button onclick="salvarManualmente()"> Salvar / Sincronizar</button>
   </div>
 
   <div class="summary-grid">
@@ -135,10 +145,17 @@
       <h3>Total Gasto (Real)</h3>
       <p id="totalGasto">R$ 0,00</p>
     </div>
+    <div class="summary-card" style="border-left-color: #17a2b8;">
+      <h3>Saldo (Planejado x Gasto)</h3>
+      <p id="totalSaldo">R$ 0,00</p>
+    </div>
   </div>
 
   <div class="card">
-    <h2>Lançamentos de Despesas</h2>
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <h2>Lançamentos de Despesas</h2>
+      <button onclick="adicionarLinha()">+ Adicionar Item</button>
+    </div>
     <table id="tabelaGastos">
       <thead>
         <tr>
@@ -146,17 +163,15 @@
           <th>Item</th>
           <th>Planejado (R$)</th>
           <th>Gasto Real (R$)</th>
+          <th style="width: 50px;">Ação</th>
         </tr>
       </thead>
       <tbody id="corpoTabela"></tbody>
     </table>
-    <br>
-    <button onclick="adicionarLinha()">+ Adicionar Item</button>
   </div>
 </div>
 
 <script>
-  // Chaves extraídas da sua imagem do Firebase
   const firebaseConfig = {
     apiKey: "AIzaSyDewMgx3xmLaavIN6HhOYEivg4M5TsZH18",
     authDomain: "[suspicious link removed]",
@@ -168,37 +183,53 @@
     measurementId: "G-QSWP7RRR38"
   };
 
-  firebase.initializeApp(firebaseConfig);
-  const db = firebase.database();
+  let db = null;
+  let firebaseAtivo = false;
 
-  const categoriasIniciais = [
+  try {
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.database();
+    firebaseAtivo = true;
+  } catch (e) {
+    console.warn("Firebase não inicializado:", e);
+  }
+
+  const listaCompletaInicial = [
+    { cat: 'Casa', item: 'Serviço Caixa', plan: 16.00, gasto: 16.00 },
+    { cat: 'Casa', item: 'Luz', plan: 250.00, gasto: 0.00 },
+    { cat: 'Casa', item: 'Internet', plan: 69.90, gasto: 69.90 },
+    { cat: 'Casa', item: 'Telefone', plan: 47.99, gasto: 47.99 },
+    { cat: 'Casa', item: 'Gás', plan: 130.00, gasto: 0.00 },
+    { cat: 'Casa', item: 'FIES', plan: 592.41, gasto: 0.00 },
+    { cat: 'Casa', item: 'Spotify / Amazon', plan: 24.00, gasto: 0.00 },
     { cat: 'Casa', item: 'Financiamento', plan: 3885.93, gasto: 3858.64 },
     { cat: 'Casa', item: 'Limpeza', plan: 1050.00, gasto: 1000.00 },
+    { cat: 'Casa', item: 'Água', plan: 300.00, gasto: 286.05 },
     { cat: 'Casa', item: 'Cartão de Crédito', plan: 2973.74, gasto: 2973.74 },
+    { cat: 'Saúde', item: 'Remédio', plan: 250.00, gasto: 305.91 },
     { cat: 'Saúde', item: 'Plano de Saúde', plan: 2000.00, gasto: 1715.82 },
-    { cat: 'Educação', item: 'Balé / Natação', plan: 1410.00, gasto: 1435.00 },
-    { cat: 'Mercado', item: 'Comida / Outros', plan: 3300.00, gasto: 3182.05 },
-    { cat: 'Outros', item: 'Reserva Familiar', plan: 4700.00, gasto: 4700.00 }
+    { cat: 'Educação', item: 'Balé', plan: 426.00, gasto: 426.00 },
+    { cat: 'Educação', item: 'Piano', plan: 180.00, gasto: 180.00 },
+    { cat: 'Educação', item: 'Inglês', plan: 180.00, gasto: 180.00 },
+    { cat: 'Educação', item: 'Domus', plan: 29.00, gasto: 29.00 },
+    { cat: 'Educação', item: 'Natação', plan: 405.00, gasto: 405.00 },
+    { cat: 'Educação', item: 'Natação Papai', plan: 190.00, gasto: 215.00 },
+    { cat: 'Transporte', item: 'Estacionamento', plan: 35.00, gasto: 39.00 },
+    { cat: 'Transporte', item: 'Gasolina', plan: 520.00, gasto: 300.00 },
+    { cat: 'Transporte', item: 'Manutenção', plan: 600.00, gasto: 0.00 },
+    { cat: 'Transporte', item: 'Táxi / Uber', plan: 80.00, gasto: 0.00 },
+    { cat: 'Transporte', item: 'Seguro', plan: 230.07, gasto: 0.00 },
+    { cat: 'Lazer', item: 'Restaurante', plan: 400.00, gasto: 162.74 },
+    { cat: 'Lazer', item: 'Presentes', plan: 400.00, gasto: 351.23 },
+    { cat: 'Mercado', item: 'Comida', plan: 2500.00, gasto: 2395.69 },
+    { cat: 'Mercado', item: 'Outros', plan: 800.00, gasto: 786.36 },
+    { cat: 'Cuidados Pessoais', item: 'Roupas', plan: 300.00, gasto: 193.00 },
+    { cat: 'Outros', item: 'Reserva', plan: 4700.00, gasto: 4700.00 },
+    { cat: 'Outros', item: 'Reserva Meninas', plan: 800.00, gasto: 800.00 },
+    { cat: 'Outros', item: 'Dízimo', plan: 300.00, gasto: 300.00 }
   ];
 
   let dadosAtuais = [];
-
-  function carregarDadosMes() {
-    const mes = document.getElementById('mesRef').value;
-    const statusEl = document.getElementById('status');
-    statusEl.innerText = "Sincronizando...";
-
-    db.ref('orcamentos/' + mes).on('value', (snapshot) => {
-      const data = snapshot.val();
-      if (data && data.itens) {
-        dadosAtuais = data.itens;
-      } else {
-        dadosAtuais = JSON.parse(JSON.stringify(categoriasIniciais));
-      }
-      renderizarTabela();
-      statusEl.innerText = " Sincronizado";
-    });
-  }
 
   function renderizarTabela() {
     const corpo = document.getElementById('corpoTabela');
@@ -207,40 +238,100 @@
     let totalGasto = 0;
 
     dadosAtuais.forEach((item, index) => {
-      totalPlan += parseFloat(item.plan || 0);
-      totalGasto += parseFloat(item.gasto || 0);
+      const planVal = parseFloat(item.plan) || 0;
+      const gastoVal = parseFloat(item.gasto) || 0;
+      totalPlan += planVal;
+      totalGasto += gastoVal;
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td><input type="text" value="${item.cat}" onchange="atualizarItem(${index}, 'cat', this.value)"></td>
-        <td><input type="text" value="${item.item}" onchange="atualizarItem(${index}, 'item', this.value)"></td>
-        <td><input type="number" class="val-input" step="0.01" value="${item.plan}" onchange="atualizarItem(${index}, 'plan', this.value)"></td>
-        <td><input type="number" class="val-input" step="0.01" value="${item.gasto}" onchange="atualizarItem(${index}, 'gasto', this.value)"></td>
+        <td><input type="text" class="txt-input" value="${item.cat || ''}" onchange="atualizarItem(${index}, 'cat', this.value)"></td>
+        <td><input type="text" class="txt-input" value="${item.item || ''}" onchange="atualizarItem(${index}, 'item', this.value)"></td>
+        <td><input type="number" class="val-input" step="0.01" value="${planVal}" onchange="atualizarItem(${index}, 'plan', this.value)"></td>
+        <td><input type="number" class="val-input" step="0.01" value="${gastoVal}" onchange="atualizarItem(${index}, 'gasto', this.value)"></td>
+        <td><button class="btn-danger" onclick="removerLinha(${index})">X</button></td>
       `;
       corpo.appendChild(tr);
     });
 
-    document.getElementById('totalPlanejado').innerText = `R$ ${totalPlan.toLocaleString('pt-BR', {minimumFractionDigits: 2})}`;
-    document.getElementById('totalGasto').innerText = `R$ ${totalGasto.toLocaleString('pt-BR', {minimumFractionDigits: 2})}`;
+    document.getElementById('totalPlanejado').innerText = `R$ ${totalPlan.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+    document.getElementById('totalGasto').innerText = `R$ ${totalGasto.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+    
+    const diff = totalPlan - totalGasto;
+    const saldoEl = document.getElementById('totalSaldo');
+    saldoEl.innerText = `R$ ${diff.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+    saldoEl.style.color = diff >= 0 ? '#28a745' : '#dc3545';
+  }
+
+  function carregarDadosMes() {
+    const mes = document.getElementById('mesRef').value;
+    const statusEl = document.getElementById('status');
+    statusEl.innerText = "Carregando...";
+
+    // 1. Carrega localmente primeiro (exibição imediata)
+    const localData = localStorage.getItem('orcamento_' + mes);
+    if (localData) {
+      try {
+        dadosAtuais = JSON.parse(localData);
+      } catch(e) {
+        dadosAtuais = JSON.parse(JSON.stringify(listaCompletaInicial));
+      }
+    } else {
+      dadosAtuais = JSON.parse(JSON.stringify(listaCompletaInicial));
+    }
+    renderizarTabela();
+
+    // 2. Conecta ao Firebase para sincronização
+    if (firebaseAtivo && db) {
+      statusEl.innerText = "Conectando Firebase...";
+      db.ref('orcamentos/' + mes).on('value', (snapshot) => {
+        const data = snapshot.val();
+        if (data && data.itens && Array.isArray(data.itens)) {
+          dadosAtuais = data.itens;
+          localStorage.setItem('orcamento_' + mes, JSON.stringify(dadosAtuais));
+          renderizarTabela();
+        }
+        statusEl.innerText = " Sincronizado";
+      }, (error) => {
+        console.warn("Erro no Firebase:", error);
+        statusEl.innerText = " Modo Local (Verificar Firebase)";
+      });
+    } else {
+      statusEl.innerText = " Modo Local";
+    }
   }
 
   function atualizarItem(index, campo, valor) {
-    dadosAtuais[index][campo] = (campo === 'plan' || campo === 'gasto') ? (parseFloat(valor) || 0) : valor;
-    salvarNoFirebase();
+    if (campo === 'plan' || campo === 'gasto') {
+      dadosAtuais[index][campo] = parseFloat(valor) || 0;
+    } else {
+      dadosAtuais[index][campo] = valor;
+    }
+    salvarManualmente();
   }
 
   function adicionarLinha() {
-    dadosAtuais.push({ cat: 'Geral', item: 'Novo Item', plan: 0, gasto: 0 });
+    dadosAtuais.push({ cat: 'Outros', item: 'Novo Item', plan: 0, gasto: 0 });
     renderizarTabela();
-    salvarNoFirebase();
+    salvarManualmente();
   }
 
-  function salvarNoFirebase() {
+  function removerLinha(index) {
+    dadosAtuais.splice(index, 1);
+    renderizarTabela();
+    salvarManualmente();
+  }
+
+  function salvarManualmente() {
     const mes = document.getElementById('mesRef').value;
-    db.ref('orcamentos/' + mes).set({
-      itens: dadosAtuais,
-      ultimaAtualizacao: new Date().toISOString()
-    });
+    localStorage.setItem('orcamento_' + mes, JSON.stringify(dadosAtuais));
+
+    if (firebaseAtivo && db) {
+      db.ref('orcamentos/' + mes).set({
+        itens: dadosAtuais,
+        ultimaAtualizacao: new Date().toISOString()
+      }).catch(err => console.error("Erro ao salvar:", err));
+    }
   }
 
   window.onload = carregarDadosMes;
